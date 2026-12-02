@@ -9,6 +9,7 @@ import colorsys
 import hashlib
 import json
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 import numpy as np
 
@@ -125,6 +126,25 @@ def generate_sequence(config: SequenceConfig) -> SequenceManifest:
     for name, c in end:
         patches.append(marker(name, c))
 
-    manifest = SequenceManifest(config, tuple(patches))
-    digest = hashlib.sha256(manifest.to_json().encode()).hexdigest()[:12]
-    return SequenceManifest(config, tuple(patches), sequence_id=f"seq-{digest}")
+    return SequenceManifest(config, tuple(patches), sequence_id=_sequence_id(config, tuple(patches)))
+
+
+def _sequence_id(config: SequenceConfig, patches: tuple[Patch, ...]) -> str:
+    """Hash of the manifest content (everything except the ID itself)."""
+    digest = hashlib.sha256(SequenceManifest(config, patches).to_json().encode()).hexdigest()[:12]
+    return f"seq-{digest}"
+
+
+def load_manifest(path) -> SequenceManifest:
+    """Read a sequence manifest written by ``generate``; refuse it if its content was edited."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    cfg = data["config"]
+    config = SequenceConfig(**{k: tuple(v) if isinstance(v, list) else v for k, v in cfg.items()})
+    patches = tuple(Patch(**{**p, "reference": tuple(p["reference"])}) for p in data["patches"])
+    expected = _sequence_id(config, patches)
+    if data["sequence_id"] != expected:
+        raise ValueError(
+            f"{path}: content does not match its sequence ID {data['sequence_id']} "
+            f"(content hashes to {expected}); the manifest was edited after generation"
+        )
+    return SequenceManifest(config, patches, sequence_id=expected)

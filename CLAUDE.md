@@ -197,7 +197,20 @@ Decisions made while building, on top of the settled design. Code lives in `src/
   - frame layout: square at 65% of frame height, deliberately off-centre; 41 setup frames, 23 trailing black frames
 - **Test plates:** 192×108 for the end-to-end test. The reader test uses 200×112 to exercise v210 padding and partial pixel groups.
 - **Baseline accuracy:** max |T − T_true| = 4.6e-4; held-out ΔE_ITP mean 0.058, max 0.16. The tests assert < 1e-3 and mean < 0.1.
-- **Environment:** Windows Application Control on the dev laptop blocks the unsigned Python that uv installs, so `.venv` is built with `uv venv --python <python.org 3.12 python.exe>`.
+- **Environment:** Windows Application Control on the dev laptop blocks the unsigned Python that uv installs, so `.venv` is built with `uv venv --python <python.org 3.12 python.exe>`. The same policy blocks the `ingestcal.exe` script launcher, so run the CLI as `uv run python -m ingestcal`.
+
+**Implementation notes (step 2, 2026-12-02)**
+
+- **Files:** `generate.write_sequence` writes `<order:04d>_<id>.exr` (setup is `0000`) plus `manifest.json`. It refuses a folder that already holds EXRs, because the UE player would play stale files too.
+- **EXR:** 2560×1536 RGBA half, ZIP, alpha 1. The square is 992×992 (25.0% of the wall), exactly centred at x 784–1776, y 272–1264 (end-exclusive).
+- **Setup frame:** it holds only exact values:
+  - 0.18 square with the patch geometry
+  - 32 px 1-px checker ring (0/1.0) just outside it, for the defocus check
+  - 0.17 (top) / 0.19 (bottom) 200 px helpers on the left
+  - clipping check on the right, at the max reference channel of the timed images (10.0)
+  - checklist and sequence ID as binary 0.5 text (Pillow default font) in two columns above the ring
+- **Manifest loading:** `sequence.load_manifest` recomputes the sequence ID and raises if the content was edited after generation.
+- **Tests:** they read the EXRs back with OpenEXR and find the patch square from the locator EXR, not from the writer's constants. The checklist text is not tested.
 
 ## 8. Implementation order
 

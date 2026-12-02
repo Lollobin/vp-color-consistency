@@ -12,11 +12,25 @@ wheels = [
 ]
 
 [[package]]
+name = "colour-science"
+version = "0.4.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f4/66/6e2216ffae6f0008118c99d6f425f7591e688671ab99f5636f7f65021395/colour_science-0.4.7.tar.gz", hash = "sha256:b34773dc4dd3f9ba99cca5297fa10e9f532134d994b3a2308dacbe970dfd5079", size = 13283171, upload-time = "2025-12-06T08:15:08.229Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6d/9e/ce54e33f383d7e1432be9fb39557477779ccb155c60033c491609936dacf/colour_science-0.4.7-py3-none-any.whl", hash = "sha256:fe2383d86e507fc11a4b5206ff31a7399031e0dce527e22ec06eeb491d45d9a7", size = 9065613, upload-time = "2025-12-06T08:15:14.908Z" },
+]
+
+[[package]]
 name = "ingestcal"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "colour-science" },
     { name = "numpy" },
+    { name = "opencolorio" },
     { name = "openexr" },
     { name = "pillow" },
     { name = "scipy" },
@@ -29,7 +43,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "colour-science", specifier = ">=0.4.7" },
     { name = "numpy", specifier = ">=2.0" },
+    { name = "opencolorio", specifier = "==2.4.2" },
     { name = "openexr", specifier = ">=3.5.5" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "scipy", specifier = ">=1.13" },
@@ -64,6 +80,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/0b/73d2bd5be85d3178a862e8354e2d6441b4040fadf1e7d999e01b0bdfa5c6/numpy-2.5.5-cp312-cp312-win32.whl", hash = "sha256:263b2aa236d752b18f90c5107137d24b2e3856d7db37725609f0ab5bcdb58881", size = 6146378, upload-time = "2026-11-15T21:30:28.328Z" },
     { url = "https://files.pythonhosted.org/packages/d1/71/b1ce51834c21020d189332979d38ba7350eb6cd7ca8c8ec424a663b0ca6f/numpy-2.5.5-cp312-cp312-win_amd64.whl", hash = "sha256:919eb420662b0b4ba34889df503f3d5329775b0c1d5f7e5f5af4fba8315b1e30", size = 12580189, upload-time = "2026-11-15T21:30:30.025Z" },
     { url = "https://files.pythonhosted.org/packages/c2/5e/09ae9d0d02fbfe6b160043349bbe73e6bbbbfb2565bb46146dd943687271/numpy-2.5.5-cp312-cp312-win_arm64.whl", hash = "sha256:f6622e32cb46c60bee3b2c7dd7f5c22bdc86fcb8630336b4822ec81c3986111a", size = 10535386, upload-time = "2026-11-15T21:30:32.112Z" },
+]
+
+[[package]]
+name = "opencolorio"
+version = "2.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/46/e6/23e10fad9da1155b4c9579e7574f4c155cb155aa2fc640c07632f1352543/opencolorio-2.4.2.tar.gz", hash = "sha256:5b54a9926675c44c945d86468f0bf7fe16562f2c4471d18c7a0d273458a509d7", size = 11178559, upload-time = "2025-03-19T05:02:47.289Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/aa/64/f6b6514d80eceef838fda2888366bc4b716e65a266e4c39c4cef3d2f4701/opencolorio-2.4.2-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:ff646ce122c3e67c14a6f1082b2c274d35f003c05d95892f59743b701f8449c3", size = 6253564, upload-time = "2025-03-19T05:02:09.874Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/1d/9e912d473dc7a2a92fd96f4be1f3c80f6959af9d30d8b6b3993527d06005/opencolorio-2.4.2-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:e1d7e437de0b153f421a8e1fa34e9022725f888494b55e43d19a8d5a6fbcec12", size = 5755954, upload-time = "2025-03-19T05:02:11.236Z" },
+    { url = "https://files.pythonhosted.org/packages/43/2c/9dae00296575ecff85e8c2e65cc507855a021ab4ebb3ad6e1772899e8752/opencolorio-2.4.2-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:40bc8d9ce818c605bbc5122bdae3fe4750ad73368c62c27de7d207cbf54a6fe7", size = 5736336, upload-time = "2025-03-19T05:02:12.87Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/bd/6b7a358308c25e1f0f0207903c98ecfda0dd8c69eb38805189161246a4ad/opencolorio-2.4.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:d101a752a4b5bfcf5ec197a9afe7ca1f592d334df9b38eb8c9fbb5816d5becd7", size = 6154747, upload-time = "2025-03-19T05:02:14.26Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/94/5284db37b0bf35a15958ca28eb8d7fd3da82bec0ce8e82ef158ccbe85d11/opencolorio-2.4.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9f504752c04b55377010b5ca9d2b5ee1bc93cfbd94572786588f57fdb26c25d6", size = 6080185, upload-time = "2025-03-19T05:02:15.564Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/6d/d8c9e1c88981caf29b374ba28c141007d04be399878b2c69e22c367f9e8b/opencolorio-2.4.2-cp312-cp312-win_amd64.whl", hash = "sha256:120bfb83830f319d2da5b297e835a095c5f615bbc641522db5f8edce78d58aaf", size = 3897357, upload-time = "2025-03-19T05:02:17.245Z" },
 ]
 
 [[package]]

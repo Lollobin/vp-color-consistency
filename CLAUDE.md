@@ -232,6 +232,28 @@ Step 1 had already built reader → segmentation → ROI → solve for one eye. 
   - the repeat-patch noise floor: step 4, report
   - the camera-settings log: step 4, run manifest
 
+**Implementation notes (step 4, 2026-12-02)**
+
+- **CLI:** `report --manifest --measurements --solve --camera L=… --camera R=… --run-id … --out run.zip`. The run ID must match `[A-Za-z0-9_-]+`. `report` refuses inputs whose sequence IDs differ, and it reads `T` from solve.json without re-solving.
+- **Bundle (zip):** `<run-id>.ocio`, `report.html`, `run_manifest.json`, plus byte copies of every input under `inputs/` (manifest, measurements, solve, `camera_L/R.json`).
+- **.ocio (`export.py`):**
+  - profile 2.0 (only `LogCameraTransform` + `MatrixTransform`, so any OCIO 2.x can read it)
+  - reference space `Linear Rec.709 (working)` (also the `scene_linear`/`default` roles), the per-eye spaces `VRStream L/R ingest <run-id>`, and `RED Log3G10 RWG (standard IDT)`
+  - each space's `to_scene_reference` is `LogCameraTransform` (inverse = log → lin) → `MatrixTransform T`, with `T` written row-major as is: OCIO and `T` both use column vectors
+- **Camera settings:** a free-form JSON per eye, required, logged verbatim in the run manifest and the report.
+- **Run manifest:** run ID, sequence ID, inputs (path + sha256), camera settings, tool versions, and `validation`:
+  - per eye: scale EV, held-out ΔE_ITP via the .ocio (mean / max), max relative difference between the .ocio and `T·c`, the standard-IDT held-out baseline, the noise floor, the 3×3 non-uniformity and the ColorChecker deviation
+  - eye to eye
+- **OCIO validation:** the config text that goes into the zip is parsed back, then applied with PyOpenColorIO to the Log3G10-encoded held-out measurements. It uses **`OPTIMIZATION_LOSSLESS`**, because the default CPU optimisation's fast log/pow is ~2e-5 relative off (lossless: ~1e-6, float32 through the log decode). The UE / default path error is negligible in ΔE.
+- **Noise floor:** per eye, the `repeat` patches are grouped by reference value and ingested with that eye's `T`. A group's floor is the mean *pairwise* ΔE_ITP of its repeats; the floor is the mean over groups. Repeat *runs* are not covered yet.
+- **Non-uniformity:** the grid cells are ingested with `T`, and each cell's Rec.709 luminance is divided by the centre cell's, averaged over all grey patches.
+- **ColorChecker:** colour-science "ColorChecker24 - After November 2014", xyY D50 → linear Rec.709 D65 (Bradford), Y as published (white ≈ 0.9 = 90 nits). Camera value `c = IDT_std⁻¹ · cc` (the value the standard IDT maps to the patch); reported as ΔE_ITP(`T·c`, cc).
+  - Use colour-science's `ITU-R BT.709`, not `sRGB`: its sRGB uses the rounded IEC matrix (2e-4 off).
+- **Dependencies:**
+  - `opencolorio==2.4.2` is pinned because Windows Application Control on the dev laptop blocks the PyOpenColorIO DLL in 2.6.0 and 2.3.2. Relax it on the lab PC if needed.
+  - colour-science's "matplotlib missing" warning is suppressed.
+- **Simulated run (192×108):** held-out ΔE_ITP via .ocio L 0.058 / R 0.046, standard IDT 8.9 / 7.3, noise floor 0.030, eye to eye 0.054, .ocio vs `T·c` < 1e-6 relative.
+
 ## 8. Implementation order
 
 1. Synthetic end-to-end test: known `T` → simulated eye path → Log3G10 → YUV → v210 .mov (ffmpeg) → the tool must recover `T` and reproduce the reference values.

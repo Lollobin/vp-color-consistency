@@ -7,6 +7,7 @@ matrix that is then inverted): linear least squares to initialise, then ΔE_ITP.
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -89,6 +90,27 @@ def solve(measurements: PlateMeasurements, manifest: SequenceManifest) -> SolveR
 
 
 @dataclass(frozen=True)
+class NoiseFloor:
+    by_group: dict[str, float]  # repeat group → mean pairwise ΔE_ITP between its ingested repeats
+    mean: float  # mean over groups
+
+
+def noise_floor(measurements: PlateMeasurements, manifest: SequenceManifest, T: np.ndarray) -> NoiseFloor:
+    """Repeatability within a run: repeat patches grouped by reference value, ingested with T
+    (column vectors), mean pairwise ΔE_ITP within each group."""
+    groups: dict[tuple[float, ...], list[str]] = {}
+    for p in manifest.patches:
+        if p.role == "repeat":
+            groups.setdefault(p.reference, []).append(p.id)
+    by_group = {}
+    for ids in groups.values():
+        c = ingest(np.array([measurements.rgb_by_id[pid] for pid in ids]), T)
+        i, j = np.triu_indices(len(ids), k=1)
+        by_group[ids[0].rsplit("_", 1)[0]] = float(np.mean(delta_e_itp(c[i], c[j])))
+    return NoiseFloor(by_group=by_group, mean=float(np.mean(list(by_group.values()))))
+
+
+@dataclass(frozen=True)
 class StereoSolveResult:
     eyes: dict[str, SolveResult]
     eye_to_eye_delta_e_itp: dict[str, float]  # held-out patches: T_L·c_L vs T_R·c_R
@@ -111,6 +133,22 @@ def solve_eyes(measurements: dict[str, PlateMeasurements], manifest: SequenceMan
 
     eye_to_eye = dict(zip(held, map(float, delta_e_itp(ingested("L"), ingested("R")))))
     return StereoSolveResult(eyes=eyes, eye_to_eye_delta_e_itp=eye_to_eye)
+
+
+def load_solve(path) -> tuple[str, StereoSolveResult]:
+    """Read a solve.json written by ``solve``: (sequence ID, result)."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    eyes = {
+        name: SolveResult(
+            T=np.array(e["T"]),
+            scale_ev=e["scale_ev"],
+            fit_ids=tuple(e["fit_ids"]),
+            held_out_delta_e_itp=e["held_out_delta_e_itp"],
+            outside_model_delta_e_itp=e["outside_model_delta_e_itp"],
+        )
+        for name, e in data["eyes"].items()
+    }
+    return data["sequence_id"], StereoSolveResult(eyes=eyes, eye_to_eye_delta_e_itp=data["eye_to_eye_delta_e_itp"])
 
 
 def stereo_to_json(result: StereoSolveResult, sequence_id: str, manifest_path, measurements_path) -> str:

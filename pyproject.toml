@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "Camera ingest calibration for the VRStream stereo ICVFX rig"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "colour-science>=0.4.7",
     "numpy>=2.0",
+    "opencolorio==2.4.2",
     "openexr>=3.5.5",
     "pillow>=13.0.0",
     "scipy>=1.13",
@@ -26,3 +28,4 @@ packages = ["src/ingestcal"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]
+filterwarnings = ["ignore:.*Matplotlib.*"]

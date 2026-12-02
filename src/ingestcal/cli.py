@@ -1,12 +1,13 @@
-"""Command line: ``ingestcal generate | analyze | solve`` (report follows in step 4)."""
+"""Command line: ``ingestcal generate | analyze | solve | report``."""
 
 import argparse
 from pathlib import Path
 
 from .analyze import analyze, load_measurements, measurements_to_json
 from .generate import write_sequence
+from .report import check_run_id, write_run_bundle
 from .sequence import SequenceConfig, generate_sequence, load_manifest
-from .solve import solve_eyes, stereo_to_json
+from .solve import load_solve, solve_eyes, stereo_to_json
 from .ycbcr import DecodeSettings
 
 
@@ -23,6 +24,13 @@ def _square(text: str) -> tuple[str, tuple[int, int, int, int]]:
     if len(parts) != 4:
         raise argparse.ArgumentTypeError(f"square must be x0,y0,x1,y1, got {value!r}")
     return eye, tuple(int(v) for v in parts)
+
+
+def _run_id(text: str) -> str:
+    try:
+        return check_run_id(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -48,6 +56,15 @@ def main(argv: list[str] | None = None) -> int:
     sol.add_argument("--measurements", type=Path, required=True)
     sol.add_argument("--out", type=Path, required=True, help="solve result .json")
 
+    rep = commands.add_parser("report", help="bundle the run: .ocio, HTML report, run manifest, inputs")
+    rep.add_argument("--manifest", type=Path, required=True)
+    rep.add_argument("--measurements", type=Path, required=True)
+    rep.add_argument("--solve", type=Path, required=True)
+    rep.add_argument("--camera", type=_eye_assignment, action="append", required=True, metavar="EYE=PATH",
+                     help="L=... and R=... JSON of the locked camera settings, logged verbatim")
+    rep.add_argument("--run-id", type=_run_id, required=True, help="names the OCIO ingest spaces: [A-Za-z0-9_-]+")
+    rep.add_argument("--out", type=Path, required=True, help="run bundle .zip")
+
     args = parser.parse_args(argv)
     if args.command == "generate":
         manifest = generate_sequence(SequenceConfig(seed=args.seed))
@@ -71,4 +88,18 @@ def main(argv: list[str] | None = None) -> int:
         for eye, r in result.eyes.items():
             print(f"{eye}: scale {r.scale_ev:+.3f} EV, held-out mean dE_ITP {r.held_out_mean_delta_e_itp:.3f}")
         print(f"eye to eye: held-out mean dE_ITP {result.eye_to_eye_mean_delta_e_itp:.3f}")
+    elif args.command == "report":
+        manifest = load_manifest(args.manifest)
+        cameras = dict(args.camera)
+        if set(cameras) != {"L", "R"}:
+            parser.error("report needs --camera L=... and --camera R=...")
+        sequence_id, result = load_solve(args.solve)
+        measurements = load_measurements(args.measurements)
+        if {sequence_id, *(m.sequence_id for m in measurements.values())} != {manifest.sequence_id}:
+            raise ValueError("solve, measurements and manifest belong to different patch sequences")
+        write_run_bundle(args.out, args.run_id, manifest=manifest, manifest_path=args.manifest,
+                         measurements=measurements, measurements_path=args.measurements,
+                         result=result, solve_path=args.solve,
+                         camera_paths={eye: Path(p) for eye, p in cameras.items()})
+        print(f"{args.run_id}: {args.out}")
     return 0

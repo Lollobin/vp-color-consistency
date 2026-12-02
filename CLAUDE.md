@@ -149,6 +149,56 @@ The design was settled in a grilling session on 2026-12-02. It is recorded in se
 - Core library + CLI (`generate`, `analyze`, `solve`, `report`).
 - A thin local **Streamlit** UI on top, taking file paths only (no uploads): Generate / Analyse / Result + downloads.
 
+**Implementation notes (step 1, 2026-12-02)**
+
+Decisions made while building, on top of the settled design. Code lives in `src/ingestcal/`.
+
+*Sequence*
+- **Patch count:** the content as specified gives 150 patches plus 10 markers, not "about 250": 16 grey + 108 colour + 6 primaries/secondaries + 20 repeats. All counts are `SequenceConfig` fields if more are needed.
+- **Colour patches:**
+  - saturation is HSV-style (`1 − min/max` of linear Rec.709), scaled to the requested luminance Y
+  - if a channel would exceed 10, the whole value is scaled down, so Y is only ≈ the level
+  - a luminance-weighted mix was tried first and rejected: even s = 0.25 blues landed in the gamut-compression zone
+- **`outside_model`:**
+  - all six primaries and secondaries are always tagged, including cyan, which is geometrically just inside the zone
+  - any other patch is tagged if its reference value, converted to ACEScg, has an ACES 1.3 RGC distance above threshold − 0.05
+  - the margin stands in for the wall OCIO's calibration matrices, which run before the compression. This is an approximation: check it against the real Cal 1 config once that config is in the repo.
+- **Roles and the fit:**
+  - only `grey` and `colour` patches can be fitted or held out (20%, seeded)
+  - `repeat` patches stay out of both, reserved for the noise floor
+  - `marker` and `setup` are never fitted
+- **Reference values and sequence ID:** reference values are rounded to half float in the manifest. The sequence ID is a hash of the manifest content.
+
+*Analysis*
+- **Start marker:** the first frame whose score (min over W frames − max over B frames) is above half the best score.
+- **End marker:** scored only at the frame the 12-frame cadence predicts. A global search is unsafe, because the tail of the start marker followed by a bright patch looks like an end marker.
+- **Per-frame luma for marker search:** mean Y over 9 rows spread across 30–70% of the frame height.
+- **Locator and ROI:**
+  - the locator is the middle frame of the first W marker
+  - the square is the bounding box of the pixels above the 5th/99.5th-percentile midpoint
+  - the central ROI is the inner 50% in x and in y, with x snapped to whole 4:2:2 chroma pairs
+- **Per-pixel decode:** chroma is upsampled by nearest neighbour, then YCbCr → R'G'B' → Log3G10 decode, then the mean in linear over the ROI and the middle 8 frames.
+- **Reading:** one patch at a time, to bound memory (1080p: ~185 ms per patch, ~190 MB peak).
+- **v210 reader:**
+  - it parses the QuickTime sample table itself
+  - it keeps the first `hdlr` it finds, because the `dhlr` inside `minf` would otherwise hide the `vide` media handler
+  - rows are padded to 48-pixel groups (128 bytes each)
+
+*Solve*
+- **Initialisation:** linear least squares on row vectors, `c_row · X ≈ r_row`, giving `T = Xᵀ` (column vectors).
+- **Refinement:** `scipy.optimize.least_squares` on the 720·(ΔI, ΔT, ΔP) residuals, i.e. it minimises the sum of ΔE_ITP².
+- **PQ of negative LMS:** sign-preserving.
+- **Not yet in `SolveResult`:** the per-eye scale in EV. It is planned for the report step.
+
+*Tests*
+- **Simulator** (`tests/support/simulator.py`):
+  - eye path: exposure 0.725 → ACES 1.3 RGC in AP1 → camera matrix → noise (1% relative + 0.0005 absolute, about 1 code value, which dithers the 10-bit quantization) → Log3G10
+  - ffmpeg zscale does R'G'B' → YCbCr BT.709 legal, independently of `ycbcr.py`
+  - frame layout: square at 65% of frame height, deliberately off-centre; 41 setup frames, 23 trailing black frames
+- **Test plates:** 192×108 for the end-to-end test. The reader test uses 200×112 to exercise v210 padding and partial pixel groups.
+- **Baseline accuracy:** max |T − T_true| = 4.6e-4; held-out ΔE_ITP mean 0.058, max 0.16. The tests assert < 1e-3 and mean < 0.1.
+- **Environment:** Windows Application Control on the dev laptop blocks the unsigned Python that uv installs, so `.venv` is built with `uv venv --python <python.org 3.12 python.exe>`.
+
 ## 8. Implementation order
 
 1. Synthetic end-to-end test: known `T` → simulated eye path → Log3G10 → YUV → v210 .mov (ffmpeg) → the tool must recover `T` and reproduce the reference values.

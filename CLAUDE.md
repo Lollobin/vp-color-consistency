@@ -1,7 +1,7 @@
 # CLAUDE.md — Camera Ingest Calibration Tool (VRStream / TU Wien MR Lab)
 
 Context file for Claude Code. Read fully before proposing designs or writing code.
-The first session will use the grill-me skill to settle the architecture and the open questions at the bottom: **do not start implementing until those are answered.** Nothing in this file decides the architecture of the camera-side calibration (Cal 2/3); that design work is Claude Code's job together with the user.
+The design was settled in a grilling session on 2026-12-02. It is recorded in section 7, in [CONTEXT.md](CONTEXT.md) (glossary: use its terms exactly) and in [docs/adr/](docs/adr/). Don't reopen settled decisions without the user.
 
 ---
 
@@ -30,9 +30,9 @@ The first session will use the grill-me skill to settle the architecture and the
 ## 3. Calibration pipeline (overall)
 
 - **Cal 1 — wall (done, validation ongoing):** solved in OpenVPCal and exported as an OCIO config. The *Calibrated Output* display-view is applied to the nDisplay viewport slots. Both the inner and the outer frustum must have it assigned explicitly, because the outer viewport defaults to a plain PQ encode.
-- **Cal 2 / Cal 3 — camera ingest and beam splitter (this tool): architecture still open.** The user's earlier ideas are listed here as background only, not as decisions:
+- **Cal 2 / Cal 3 — camera ingest and beam splitter (this tool):** a single end-to-end solve per eye (see section 7 and ADR 0001). Earlier approaches, kept as history only:
   - an ingest chain built by hand from OpenVPCal's matrices (ACES2065-1 → Linear RWG → `camera_white_balance_matrix` → Linear BT.2020 → `target_to_screen` inverse → Linear Rec.709/sRGB). It worked but was tedious and imperfect.
-  - a separate beam-splitter differential solved with numpy least squares (`M_mirror = M_with · M_without⁻¹`). It needs identical settings for the with- and without-mirror runs.
+  - a separate beam-splitter differential (`M_mirror = M_with · M_without⁻¹`). Rejected as the product; it survives only as an optional diagnostic.
 - **Ingest must be absolutely accurate, not just matched between the eyes.** Set extension composites Unreal-rendered foreground objects over the plates, so the plates must match Unreal's output.
 
 ## 4. Locked settings (do not change without the user)
@@ -78,39 +78,89 @@ The first session will use the grill-me skill to settle the architecture and the
 - Post-calibration re-solve (27 Nov): `target_to_screen` ≈ identity within 3–7% (pre-calibration it was 1.72 / −0.63 on red), so the colour correction works. The camera WB matrix came out as red 1.094 against 0.910 pre-calibration; see the drift issue in section 5.
 - Log3G10 decode parameters from the config (`LogCameraTransform`): base 10, log_side_slope 0.224282, lin_side_slope 155.975327, lin_side_offset 2.55975327, lin_side_break −0.01, followed by the RWG → ACES2065-1 matrix.
 
-## 7. Design space (input for grill-me, not decisions)
+## 7. Settled design (2026-12-02)
 
-Possible approaches for the correction model, with tradeoffs to discuss:
+**Reference & scope**
+- Reference value = the patch's emissive value in UE's working space, **linear sRGB/Rec.709**, *before* the −0.464 EV nDisplay exposure. The nDisplay OCIO source is "Working Color Space". Ingesting patch 0.18 must give 0.18.
+- Optimise for wall-emitted light. Also report how far the result deviates from the standard IDT on a ColorChecker.
 
-| Model | Pros | Cons |
-|---|---|---|
-| 3×3 matrix in linear (per eye) | Robust, few patches needed, invertible, easy to explain, exact in OCIO (`MatrixTransform`) | Can't fix non-linearities or hue-dependent errors |
-| 3×3 + per-channel 1D curves | Also captures per-channel tone non-linearity; still compact | More patches; risk of fitting noise at the low end |
-| Root-polynomial or polynomial regression | Better on saturated colours; root-poly is exposure-invariant | Not native in OCIO, so it would have to be baked to a LUT |
-| 3D LUT (`.cube` / CLF via `FileTransform`) | Can represent anything | Needs many patches plus smoothing; overfits camera noise; harder to justify and to validate |
+**Architecture** ([ADR 0001](docs/adr/0001-end-to-end-ingest-solve-per-eye.md))
+- One end-to-end solve per eye. The eyes are named **L / R**; R is always transmitted, L reflected.
+- Absolute solve with all camera settings locked and logged. Report the per-eye scale in EV.
+- Both eyes are filmed simultaneously from one patch sequence.
 
-Other topics the design has to cover:
-- the reference definition, and how camera exposure and global scale are handled
-- input and output colour spaces of the ingest OCIO, i.e. what the Composure / media source path expects
-- one end-to-end solve per eye, or separating the camera and mirror effects
-- patch set design, playback timing, segmentation and sampling, and how they're validated
-- the per-patch report and metrics, eye-to-eye comparison, and validation on held-out patches
-- making each run replicable from its recorded inputs and settings
+**Model & fit**
+- `T_eye` is a 3×3 that maps linear RWG → linear Rec.709, using column vectors (`out = T · in`, the same convention as the OCIO `MatrixTransform`). Fit it in this output direction; never fit the forward matrix and invert it.
+- Loss: ΔE_ITP (BT.2124, absolute luminance, reference 1.0 = 100 nits), initialised from linear least squares.
+- Patches inside the wall OCIO's ACES 1.3 gamut-compression zone are `outside_model`: report them, never fit them.
+- Move to a richer model only if held-out residuals show structure above the repeatability floor.
 
-## 8. Open questions (grill-me these first)
+**Success metrics** (ΔE_ITP, held-out patches)
+- Eye to eye mean < 1: the hard goal.
+- Absolute mean < 2: the goal; < 1 is the stretch.
+- Baseline: the standard IDT.
+- Noise floor: repeat patches within a run, plus repeat runs.
+- Set final thresholds after a repeatability run.
 
-1. **Architecture of Cal 2/3:** one end-to-end solve per eye through the mirror, a separate camera solve plus mirror differential, or something else?
-2. **Reference colour space and normalisation:** which exact space are the patch values defined in? Which space does the ingest output go to (Composure / media source working space)? How are camera exposure and scale handled?
-3. **Patch set:** how many patches, which levels, and is there one sequence for both eyes (both cameras recording at the same time) or one shoot per eye?
-4. **Model:** which model to start with, and what evidence would justify a more complex one?
-5. **Plate source:** DeckLink .mov recorded by which app, with which codec and bit depth? Legal or full range? Are both cameras recorded at the same time?
-6. **Thermal state / drift:** warm-up protocol, drift-check patches, and the outcome of testing Thermal Effects Removal.
-7. **Where the tool lives:** repo location (TU Wien GitLab / Azure DevOps / Perforce), OS (Windows wall PC vs CachyOS laptop), and Python version.
-8. **Success criteria for the thesis:** which metric and threshold counts as "calibrated" (e.g. mean ΔE below X on the validation set, eye-to-eye difference below Y)?
+**Patch sequence v1**
+- EXR format: 2560×1536 RGBA16F, compressed. One square of about ¼ of the wall area in the middle, black surround (OpenVPCal style).
+- Camera framing: production distance, square fills 60–70% of vertical FOV, defocused against moiré.
+- The UE player holds every image for the same number of frames (**12 @ 60 fps**) and plays the files in alphabetical order. Filenames are zero-padded.
+- Order:
+  1. **Setup frame** (shown paused for camera setup). It holds a 0.18 grey square, 0.17/0.19 helpers, a clipping check at the sequence's maximum value, a defocus border and a checklist.
+  2. Start marker W-B-W-W-B, where W = 5.0 and the first W is the locator.
+  3. Shuffled patches (seeded).
+  4. End marker (start marker reversed).
+- Content, about 250 patches:
+  - grey ramp, 16 levels log-spaced over Y 0.02–10
+  - 12 hues × 3 saturations × 3 levels (Y ≈ 0.1 / 1 / 5), every channel ≤ 10
+  - saturated primaries and secondaries tagged `outside_model`
+  - repeat patches (mid-grey, white, 3 colours, each ×4)
+  - 20% held out (seeded)
+- The **sequence manifest** stores each patch's half-float-exact reference value, role and order, plus a sequence ID.
+
+**Capture & analysis**
+- Capture: Media Express, both eyes at once, **1080p60 10-bit uncompressed YUV (v210) .mov**. UE's Blackmagic Media Source is set to "YUV 10-bit".
+- Decode: configurable matrix and range, default BT.709 / legal. A one-time equivalence check against a UE media-texture EXR dump (source OCIO off, saturated patch) confirms the setting.
+- Performance: read v210 directly from the .mov sample table via memmap, touching only the ROI pixel rows. Never decode full frames. ffmpeg is used for tests and as a fallback reader.
+- Segmentation:
+  - locate the start marker
+  - lay out the known 12-frame cadence from there
+  - check that the segment count from start to end matches the manifest (catches dropped or duplicated frames)
+  - average the middle 8 frames of each patch
+- ROIs:
+  - detect the locator rectangle per eye
+  - central ROI = inner 50% of it
+  - 3×3 grid inside the patch for a non-uniformity report
+  - preview with manual override, recorded in the manifest
+- Thermal drift is out of scope for now. The user warms the wall up before every run.
+
+**Output & validation**
+- A standalone `.ocio` per run:
+  - per-eye colour spaces `VRStream L/R ingest <run-id>`: `LogCameraTransform` (section 6 params) → linear RWG → `MatrixTransform T_eye`
+  - the standard IDT as a comparison space
+  - reference space and media-source destination explicitly `Linear Rec.709 (working)`; no reliance on UE's `aces_interchange` bridge
+- Each run also gets an HTML report and a run manifest, bundled as a zip.
+- Validation: apply the generated `.ocio` via PyOpenColorIO to the held-out patches. Then do one in-engine spot check of the media texture after OCIO.
+
+**Tool**
+- This repo, pulled on the MR Lab PC.
+- Windows, Python 3.12 via **uv** (lockfile).
+- Core library + CLI (`generate`, `analyze`, `solve`, `report`).
+- A thin local **Streamlit** UI on top, taking file paths only (no uploads): Generate / Analyse / Result + downloads.
+
+## 8. Implementation order
+
+1. Synthetic end-to-end test: known `T` → simulated eye path → Log3G10 → YUV → v210 .mov (ffmpeg) → the tool must recover `T` and reproduce the reference values.
+2. `generate` (EXRs + setup frame + sequence manifest).
+3. v210 reader → segmentation → ROI sampling → solve.
+4. OCIO export, report, run manifest.
+5. Streamlit UI.
 
 ## 9. Working conventions
 
 - Explain matrix direction explicitly every time (forward vs inverse, row vs column vectors). The user has caught direction errors before.
 - Everything in linear unless stated otherwise. Show the numbers, not "looks better".
 - Every output file is reproducible from inputs and a config / manifest. Log all settings.
-- Keep it minimal: no GUI unless asked.
+- Keep it minimal. The only UI is the thin Streamlit layer; all logic lives in the library/CLI.
+- Performance matters: plates are ~20 GB per eye, so only read the pixels you need.

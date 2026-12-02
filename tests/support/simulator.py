@@ -67,9 +67,13 @@ def simulate_plate(
     setup_frames: int = 41,
     trailing_frames: int = 23,
     drop_frame: int | None = None,
+    ramp: tuple[float, float] = (1.0, 1.0),
+    codec: str = "v210",
 ) -> Path:
-    """Film ``manifest`` through ``eye`` into a v210 .mov. ``drop_frame`` omits one frame
-    (counted from the first timed frame) to simulate a capture drop."""
+    """Film ``manifest`` through ``eye`` into a .mov. ``drop_frame`` omits one frame
+    (counted from the first timed frame) to simulate a capture drop. ``ramp`` multiplies the
+    square by a gain running linearly from its left edge to its right edge (non-uniformity).
+    ``codec`` other than v210 (e.g. ffv1) exercises the fallback reader."""
     rng = np.random.default_rng(eye.seed)
     x0, y0, side = _square(width, height)
     black = eye.camera_value(np.zeros(3))
@@ -90,12 +94,14 @@ def simulate_plate(
         "-f", "rawvideo", "-pix_fmt", "gbrpf32le", "-s", f"{width}x{height}", "-framerate", "60",
         "-i", "-",
         "-vf", "zscale=matrix=709:range=limited,format=yuv422p10le",
-        "-c:v", "v210", str(out_path),
+        "-c:v", codec, str(out_path),
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    # Gain at each pixel-column centre, from the left square edge (0) to the right edge (1).
+    gain = np.interp((np.arange(side) + 0.5) / side, [0, 1], ramp)[None, :, None]
     for square, clip_value in frames:
         img = np.broadcast_to(black, (height, width, 3)).copy()
-        img[y0:y0 + side, x0:x0 + side] = square
+        img[y0:y0 + side, x0:x0 + side] = square * gain
         if clip_value is not None:
             c = side // 6
             img[y0 + c:y0 + 2 * c, x0 + c:x0 + 2 * c] = clip_value

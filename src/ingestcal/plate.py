@@ -12,7 +12,9 @@ import numpy as np
 
 
 class FfmpegReader:
-    """Fallback reader: streams the whole file through ffmpeg once per ``read`` call."""
+    """Fallback reader for any codec ffmpeg decodes. Keeps one decode pipe open and moves
+    forward through the file; a request for an earlier frame restarts the pipe. ``analyze``
+    reads in increasing frame order, so a plate is decoded about twice in total."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -24,37 +26,51 @@ class FfmpegReader:
         stream = json.loads(probe.stdout)["streams"][0]
         self.width, self.height = int(stream["width"]), int(stream["height"])
         self.n_frames = int(stream["nb_read_packets"])
+        self._proc = None
+        self._next = 0  # index of the frame the pipe yields next
+
+    def _restart(self):
+        self.close()
+        self._proc = subprocess.Popen(
+            ["ffmpeg", "-v", "error", "-i", str(self.path), "-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-"],
+            stdout=subprocess.PIPE,
+        )
+        self._next = 0
+
+    def close(self):
+        if self._proc is not None:
+            self._proc.stdout.close()
+            self._proc.kill()
+            self._proc.wait()
+            self._proc = None
+
+    def __del__(self):
+        self.close()
 
     def read(self, frames, rows):
         frames = np.asarray(frames, dtype=np.int64)
         rows = np.asarray(rows, dtype=np.int64)
+        if frames.min() < 0 or frames.max() >= self.n_frames:
+            raise IndexError("requested frame beyond end of plate")
         w, h = self.width, self.height
-        luma_bytes, chroma_bytes = w * h * 2, (w // 2) * h * 2
-        frame_bytes = luma_bytes + 2 * chroma_bytes
-        wanted = {int(f): [] for f in frames}
+        frame_bytes = (w * h + 2 * (w // 2) * h) * 2
+        if self._proc is None or frames.min() < self._next:
+            self._restart()
 
-        last = int(frames.max())
-        proc = subprocess.Popen(
-            ["ffmpeg", "-v", "error", "-i", str(self.path), "-frames:v", str(last + 1),
-             "-f", "rawvideo", "-pix_fmt", "yuv422p10le", "-"],
-            stdout=subprocess.PIPE,
-        )
-        for index in range(last + 1):
-            buf = proc.stdout.read(frame_bytes)
+        wanted = {int(f): None for f in frames}
+        while self._next <= frames.max():
+            buf = self._proc.stdout.read(frame_bytes)
             if len(buf) < frame_bytes:
-                break
-            if index in wanted:
+                raise IndexError("requested frame beyond end of plate")
+            if self._next in wanted:
                 raw = np.frombuffer(buf, dtype="<u2")
                 y = raw[: w * h].reshape(h, w)
                 cb = raw[w * h: w * h + (w // 2) * h].reshape(h, w // 2)
                 cr = raw[w * h + (w // 2) * h:].reshape(h, w // 2)
-                wanted[index] = (y[rows], cb[rows], cr[rows])
-        proc.stdout.close()
-        proc.wait()
+                wanted[self._next] = (y[rows], cb[rows], cr[rows])
+            self._next += 1
 
         out = [wanted[int(f)] for f in frames]
-        if any(not o for o in out):
-            raise IndexError("requested frame beyond end of plate")
         return tuple(np.stack([o[c] for o in out]) for c in range(3))
 
 
@@ -161,4 +177,9 @@ class V210MovReader:
 
 
 def open_plate(path: Path):
-    return V210MovReader(path)
+    """v210 .mov → memmap fast path; anything the fast path can't parse → ffmpeg fallback
+    (which raises its own error if ffmpeg can't read the file either)."""
+    try:
+        return V210MovReader(path)
+    except (ValueError, KeyError, struct.error):
+        return FfmpegReader(path)

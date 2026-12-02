@@ -178,7 +178,7 @@ Decisions made while building, on top of the settled design. Code lives in `src/
   - the square is the bounding box of the pixels above the 5th/99.5th-percentile midpoint
   - the central ROI is the inner 50% in x and in y, with x snapped to whole 4:2:2 chroma pairs
 - **Per-pixel decode:** chroma is upsampled by nearest neighbour, then YCbCr → R'G'B' → Log3G10 decode, then the mean in linear over the ROI and the middle 8 frames.
-- **Reading:** one patch at a time, to bound memory (1080p: ~185 ms per patch, ~190 MB peak).
+- **Reading:** one patch at a time, to bound memory (1080p: ~185 ms per patch, ~190 MB peak; superseded by step 3, which reads the whole square).
 - **v210 reader:**
   - it parses the QuickTime sample table itself
   - it keeps the first `hdlr` it finds, because the `dhlr` inside `minf` would otherwise hide the `vide` media handler
@@ -188,7 +188,7 @@ Decisions made while building, on top of the settled design. Code lives in `src/
 - **Initialisation:** linear least squares on row vectors, `c_row · X ≈ r_row`, giving `T = Xᵀ` (column vectors).
 - **Refinement:** `scipy.optimize.least_squares` on the 720·(ΔI, ΔT, ΔP) residuals, i.e. it minimises the sum of ΔE_ITP².
 - **PQ of negative LMS:** sign-preserving.
-- **Not yet in `SolveResult`:** the per-eye scale in EV. It is planned for the report step.
+- **Per-eye scale in EV:** added in step 3 (see below).
 
 *Tests*
 - **Simulator** (`tests/support/simulator.py`):
@@ -211,6 +211,26 @@ Decisions made while building, on top of the settled design. Code lives in `src/
   - checklist and sequence ID as binary 0.5 text (Pillow default font) in two columns above the ring
 - **Manifest loading:** `sequence.load_manifest` recomputes the sequence ID and raises if the content was edited after generation.
 - **Tests:** they read the EXRs back with OpenEXR and find the patch square from the locator EXR, not from the writer's constants. The checklist text is not tested.
+
+**Implementation notes (step 3, 2026-12-02)**
+
+Step 1 had already built reader → segmentation → ROI → solve for one eye. Step 3 added the rest of the design around it.
+
+- **3×3 grid:** cells over the inner 80% of the detected square (keeps the defocused edge out), per patch, linear RWG, stored as `grid_by_id[id][row, column, channel]`. It is measured only; the fit uses the central ROI.
+- **Reading the grid area (amends §7 "touching only the ROI pixel rows", agreed with the user):** analysis reads and decodes only the grid's inner 80% of the square, which contains the central ROI, one frame at a time into a linear mean image. The central ROI and grid are cut from that. 1080p (square 702 px): ~0.35 s per patch including the luma scan, ~240 MB peak, so roughly 1 min per eye for the full sequence.
+- **Manual override:** it replaces the *square* (locator rectangle), not the central ROI, so the ROI and grid follow it. `detected_square` is always recorded next to the `square` actually used. CLI: `--square R=x0,y0,x1,y1` (end-exclusive). The override must lie inside the frame and be at least 16 px per side, or `analyze` raises before reading the plate.
+- **Fallback reader:** `open_plate` falls back to `FfmpegReader` whenever the v210 reader can't parse the file (`ValueError`, `KeyError`, `struct.error`: other codec, no `moov`, missing atoms, size mismatch); ffmpeg then reports its own error if it can't read the file either. The ffmpeg reader keeps one pipe open and only moves forward; an earlier frame restarts it. `analyze` decodes a plate about twice this way. Tested with FFV1, which must match the v210 path bit for bit.
+- **Per-eye scale:** `scale_ev = log2(Y(T·c) / Y(T_std·c))`, with `c` the sum of the fitted grey measurements, `T_std` = linear RWG → linear Rec.709 (column vectors) and Y the Rec.709 luminance row. It is the gain the ingest applies relative to the standard IDT; < 0 means the ingest darkens (the camera reads hotter than standard). Because `T` is linear, only the direction of `c` matters, not its level. Summing weights that direction towards the brighter greys (better SNR); kept deliberately.
+- **Eye to eye:** `solve_eyes` solves L and R independently, then computes ΔE_ITP between `T_L·c_L` and `T_R·c_R` on the held-out patches.
+- **Files:**
+  - `analyze` writes `measurements.json`: per eye plate path, decode settings, start frame, square, detected square, ROI, and per patch the RGB and grid, in linear RWG.
+  - `solve` writes `solve.json`: per eye `T`, scale and ΔE dicts, plus the eye-to-eye ΔE, with the matrix and scale conventions spelled out in the file.
+  - Both files log their inputs (manifest / measurements paths) and every setting that shapes the numbers: hold and sampled frames, grid, grid span and central-ROI fraction; fit roles, exclusions, initialisation, loss and optimiser.
+  - `solve` refuses measurements whose sequence ID differs from the manifest's.
+- **Deferred, not missing:**
+  - the ROI preview (detected square, ROI and grid drawn on the locator frame): step 5, Streamlit
+  - the repeat-patch noise floor: step 4, report
+  - the camera-settings log: step 4, run manifest
 
 ## 8. Implementation order
 

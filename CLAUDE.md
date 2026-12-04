@@ -254,6 +254,20 @@ Step 1 had already built reader → segmentation → ROI → solve for one eye. 
   - colour-science's "matplotlib missing" warning is suppressed.
 - **Simulated run (192×108):** held-out ΔE_ITP via .ocio L 0.058 / R 0.046, standard IDT 8.9 / 7.3, noise floor 0.030, eye to eye 0.054, .ocio vs `T·c` < 1e-6 relative.
 
+**Implementation notes (step 5, 2026-12-02)**
+
+- **Start:** `uv run python -m streamlit run src/ingestcal/app.py`. `.streamlit/config.toml` turns off Streamlit's usage statistics and runs headless.
+- **The UI drives the CLI:** every action builds CLI arguments and calls `ingestcal.cli.main`. The page shows the command line and its output, so a UI run can be repeated from the shell. The only library call that isn't a CLI call is the ROI preview.
+- **Tabs:**
+  - Generate: seed, folder.
+  - Analyse: manifest, both plates, decode matrix/range, per-eye square override, *Preview ROIs*, *Analyse and solve* (writes `measurements.json` + `solve.json` into one folder).
+  - Result: camera JSONs, run ID, zip path, *Build report*, then downloads (zip, .ocio, report.html) and the run manifest's `validation`.
+- **ROI preview (`preview.locator_preview`):**
+  - it runs analysis steps 1–3 through the shared `analyze.locate`, so the preview can't disagree with `analyze`, and a dropped-frame cadence error already shows at preview time
+  - image: the locator's Y codes as grey (0…1023 → 0…255) with 1 px outlines on the rectangles' own edge pixels. Colours: grid cyan, central ROI red, detected square yellow (only when overridden), square used green.
+- **Tests:** only the preview is a test seam (agreed with the user). The UI is untested; it was smoke-run once with `AppTest` through all three tabs, including an override.
+- **Dependencies:** `streamlit` 1.68 (with pyarrow) loads under the dev laptop's Application Control.
+
 ## 8. Implementation order
 
 1. Synthetic end-to-end test: known `T` → simulated eye path → Log3G10 → YUV → v210 .mov (ffmpeg) → the tool must recover `T` and reproduce the reference values.

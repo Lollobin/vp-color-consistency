@@ -10,6 +10,7 @@ dependencies = [
     "openexr>=3.5.5",
     "pillow>=13.0.0",
     "scipy>=1.13",
+    "streamlit>=1.68.0",
 ]
 
 [project.scripts]

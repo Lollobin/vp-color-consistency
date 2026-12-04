@@ -79,15 +79,22 @@ def _check_square(square, width: int, height: int) -> tuple[int, int, int, int]:
     return x0, y0, x1, y1
 
 
-def analyze(
-    plate_path: Path,
-    manifest: SequenceManifest,
-    decode: DecodeSettings = DecodeSettings(),
-    square: tuple[int, int, int, int] | None = None,
-) -> PlateMeasurements:
-    """``square`` (x0, y0, x1, y1, end-exclusive) manually overrides the locator detection;
-    the central ROI and grid are then derived from it. The detected square is still recorded."""
-    reader = open_plate(plate_path)
+@dataclass(frozen=True)
+class Layout:
+    """Where a plate's patches are: timing from the markers, geometry from the locator."""
+
+    start_frame: int  # first frame of the locator (first white start marker)
+    locator_y: np.ndarray  # (H, W) Y codes of the locator's middle frame
+    square: tuple[int, int, int, int]  # used: override, or else the detected square
+    detected_square: tuple[int, int, int, int]
+    roi: tuple[int, int, int, int]  # central ROI
+    grid_x: np.ndarray  # GRID + 1 cell edges in image pixels
+    grid_y: np.ndarray
+
+
+def locate(reader, manifest: SequenceManifest, square: tuple[int, int, int, int] | None = None) -> Layout:
+    """Steps 1–3 of the analysis: start marker, end-marker cadence check, locator square,
+    central ROI and grid. Shared by ``analyze`` and the ROI preview."""
     if square is not None:
         square = _check_square(square, reader.width, reader.height)
     hold = manifest.config.hold_frames
@@ -118,12 +125,28 @@ def analyze(
     y, _, _ = reader.read([start + hold // 2], np.arange(reader.height))
     detected = _locate_square(y[0])
     square = square if square is not None else detected
-    x0, y0, x1, y1 = _central_roi(*square)
+    roi = _central_roi(*square)
     # Grid cell edges in image pixels. The grid spans the inner GRID_SPAN of the square and
-    # contains the central ROI, so only the grid's pixels are read and decoded.
+    # contains the central ROI, so only the grid's pixels need to be read and decoded.
     grid_x, grid_y = _grid_edges(square[0], square[2]), _grid_edges(square[1], square[3])
+    assert grid_x[0] <= roi[0] and roi[2] <= grid_x[-1] and grid_y[0] <= roi[1] and roi[3] <= grid_y[-1],         "central ROI must lie inside the grid"
+    return Layout(start, y[0], square, detected, roi, grid_x, grid_y)
+
+
+def analyze(
+    plate_path: Path,
+    manifest: SequenceManifest,
+    decode: DecodeSettings = DecodeSettings(),
+    square: tuple[int, int, int, int] | None = None,
+) -> PlateMeasurements:
+    """``square`` (x0, y0, x1, y1, end-exclusive) manually overrides the locator detection;
+    the central ROI and grid are then derived from it. The detected square is still recorded."""
+    reader = open_plate(plate_path)
+    layout = locate(reader, manifest, square)
+    hold, timed, start = manifest.config.hold_frames, manifest.timed, layout.start_frame
+    x0, y0, x1, y1 = layout.roi
+    grid_x, grid_y = layout.grid_x, layout.grid_y
     gx0, gx1, gy0, gy1 = grid_x[0], grid_x[-1], grid_y[0], grid_y[-1]
-    assert gx0 <= x0 and x1 <= gx1 and gy0 <= y0 and y1 <= gy1, "central ROI must lie inside the grid"
 
     # 4. Middle frames of every timed image, grid rows only, one patch at a time and one
     #    frame at a time in linear (bounded memory). Means are taken in linear.
@@ -150,8 +173,8 @@ def analyze(
         sequence_id=manifest.sequence_id,
         decode=decode,
         start_frame=start,
-        square=square,
-        detected_square=detected,
+        square=layout.square,
+        detected_square=layout.detected_square,
         roi=(x0, y0, x1, y1),
         rgb_by_id=rgb_by_id,
         grid_by_id=grid_by_id,
